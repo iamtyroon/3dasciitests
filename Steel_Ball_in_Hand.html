@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Steel Ball · Golden Rotation</title>
+<style>
+:root{color-scheme:dark;--bg:#04070a;--ac:#7dff9a;--fg:#cfd6e4;box-sizing:border-box}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow:hidden;background:var(--bg)}
+body{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:var(--fg);font-family:'Courier New',ui-monospace,monospace;touch-action:none;background:radial-gradient(ellipse at 50% 45%,#0c2016 0%,var(--bg) 75%)}
+#v{white-space:pre;line-height:1;user-select:none;cursor:grab;font-weight:bold}
+#v.glow{filter:drop-shadow(0 0 6px rgba(110,255,150,.25))}
+#v:active{cursor:grabbing}
+.ui{position:fixed;left:0;right:0;z-index:2;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 10px;pointer-events:none}
+.top{top:calc(10px + env(safe-area-inset-top,0px))}.bot{bottom:calc(10px + env(safe-area-inset-bottom,0px));flex-direction:column;align-items:center}
+.bot .row{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+h1{font-size:14px;letter-spacing:.7em;font-weight:normal;color:var(--ac);text-shadow:0 0 12px var(--ac);padding-left:.7em}
+button{pointer-events:auto;padding:7px 12px;background:rgba(4,8,6,.6);border:1px solid var(--ac);color:var(--ac);border-radius:4px;cursor:pointer;font:inherit;font-size:12px;transition:all .25s}
+button:hover{background:var(--ac);color:#000;box-shadow:0 0 16px var(--ac)}
+.hint{font-size:11px;opacity:.55;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="v" class="glow"></div>
+<div class="ui top"><h1>STEEL BALL</h1></div>
+<div class="ui bot"><div class="row"><button id="bA">Orbit: on</button><button id="bS">Rotation: x1</button><button id="bT">Emerald</button><button id="bH">Hover: on</button><button id="bG">Glow: on</button><button id="bP">Pause</button><button id="bR">Reset</button></div>
+<div class="hint">Drag anywhere to spin everything · Scroll or pinch to zoom</div></div>
+<script>
+const el=document.getElementById('v'),$=id=>document.getElementById(id);
+const h2=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+function ramp(st,n){const s=st.map(h2),o=[];for(let i=0;i<n;i++){const t=i/(n-1)*(s.length-1),k=Math.min(s.length-2,Math.floor(t)),f=t-k;o.push('#'+[0,1,2].map(c=>Math.round(s[k][c]+(s[k+1][c]-s[k][c])*f).toString(16).padStart(2,'0')).join(''))}return o}
+const NP=40,steel=['#04060c','#16213a','#51698f','#aebfd8','#f4f8ff'];
+const TH=[['Emerald',['#020a05','#0b2a17','#1f6b3a','#5fd37f','#eafff0'],['#0a1a00','#4a7a00','#c6ff3a','#f6ffc0'],['#14090a','#4f2a22','#a8664f','#e2ac90','#fff0e4'],'#7dff9a'],
+['Steel & Gold',steel,['#1a0e00','#7a4a00','#ffc83a','#fff3b8'],['#120a02','#4a3010','#a8741f','#e8bd62','#fff2c8'],'#ffc83a'],
+['Cyan Pulse',steel,['#001a1f','#006e80','#3df5ff','#e0ffff'],['#031014','#0b3a46','#1f8a9e','#6fd6e6','#e8fcff'],'#3df5ff'],
+['Crimson',['#080406','#2a1018','#7a3340','#d29aa5','#fff0f2'],['#1f0006','#8a0f26','#ff3355','#ffd0d8'],['#12040a','#4a1020','#a8284a','#e8708f','#ffe0e8'],'#ff3355']
+].map(t=>({n:t[0],p:[ramp(t[1],NP),ramp(t[2],NP),ramp(t[3],NP)],ac:t[4]}));
+const CH=' .:-=+*#%@';
+let COLS=112,ROWS=58,th=0,speed=1,hover=true,paused=false,yaw=0.3,pitch=0,auto=true,zoom=1,t=0,vy=0,vp=0,drag=false,lx=0,ly=0,pd=0,ta=0;
+const SP=[0.5,1,2.6],B=0.3063,TB=Math.PI*2*B,Lg=[-0.45,0.7,0.55],TG=[-0.15,0.2,0.4],CD=4.7,BR=0.6,BR2=BR*BR,BC0=[0,0,1.1],YC=0.3,YA=0.38,WS=0.5;
+let cells=14000,ema=30,fc=0;const EDGE=0.3;
+function grid(){const W=innerWidth,Hh=innerHeight,fs=Math.max(5,Math.sqrt(W*Hh/(0.6*cells)));
+ COLS=Math.floor(W/(fs*0.6));ROWS=Math.floor(Hh/fs);el.style.fontSize=fs+'px'}
+grid();addEventListener('resize',grid);
+const fr=x=>x-Math.floor(x),hash=(a,b)=>fr(Math.sin(a*12.9898+b*78.233)*43758.5453);
+
+/* ---------- the hand ----------
+   Joints below are authored from the reference pose: a right hand reaching at the camera,
+   index finger stretched up-right, middle/ring/pinky curling toward you, thumb sweeping out
+   behind the ball. Real proportions: ball diameter is about 3.3 finger widths, ~0.7 of the palm width. */
+const HD={"idx":[[-0.543,0.624,-0.211],[-0.181,1.031,0.505],[0.055,1.163,0.949],[0.245,1.269,1.308]],"mid":[[-0.928,0.524,-0.054],[-0.674,0.784,0.856],[-0.461,0.731,1.393],[-0.282,0.625,1.792]],"rng":[[-1.296,0.311,-0.01],[-1.202,0.199,0.878],[-0.934,-0.182,1.171],[-0.724,-0.479,1.4]],"pnk":[[-1.622,0.065,-0.024],[-1.477,-0.106,0.66],[-1.328,-0.31,0.996],[-1.192,-0.494,1.299]],"thb":[[-0.497,-0.265,-0.897],[0.001,-0.207,-0.605],[0.477,-0.468,-0.401],[0.923,-0.591,-0.212]],"wrist":[-0.903,-0.943,-1.399],"arm":[-2.218,-2.638,-2.475],"mc":[-1.097,0.381,-0.075]};
+const RAD={thb:[.3,.235,.205,.18],idx:[.19,.18,.165,.15],mid:[.195,.185,.17,.155],rng:[.185,.175,.16,.145],pnk:[.16,.15,.14,.125]};
+const KEYS=['thb','idx','mid','rng','pnk'];
+const v3={sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],mul:(a,s)=>[a[0]*s,a[1]*s,a[2]*s],dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+ nrm:a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return[a[0]/l,a[1]/l,a[2]/l]},crs:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]};
+/* palm: flattened ellipsoid in the hand's own frame (x across, y toward fingers, z out of the palm) */
+const PX=v3.nrm(v3.sub(HD.idx[0],HD.pnk[0]));let PY=v3.sub(HD.mc,HD.wrist);PY=v3.nrm(v3.sub(PY,v3.mul(PX,v3.dot(PY,PX))));
+const PZ=v3.crs(PX,PY),PC=v3.add(HD.wrist,v3.mul(v3.sub(HD.mc,HD.wrist),0.6)),PRr=[0.8,0.98,0.3],PIv=PRr.map(r=>1/r),PM=Math.min(...PRr);
+const AD=v3.nrm(v3.sub(HD.arm,HD.wrist));
+const CAP=new Float32Array(40*9),GR=new Float32Array(10*6),GB=new Float32Array(10);let NC=0,NG=0;
+function cap(a,b,ra,rb){const o=NC++*9,x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2];CAP[o]=a[0];CAP[o+1]=a[1];CAP[o+2]=a[2];CAP[o+3]=x;CAP[o+4]=y;CAP[o+5]=z;CAP[o+6]=ra;CAP[o+7]=rb;CAP[o+8]=1/(x*x+y*y+z*z)}
+function group(i0,pts,rm){const c=[0,0,0];pts.forEach(p=>{c[0]+=p[0];c[1]+=p[1];c[2]+=p[2]});c[0]/=pts.length;c[1]/=pts.length;c[2]/=pts.length;
+ let r=0;pts.forEach(p=>r=Math.max(r,Math.hypot(p[0]-c[0],p[1]-c[1],p[2]-c[2])));GR.set([c[0],c[1],c[2],r+rm+0.02,i0,NC],NG++*6)}
+function build(tm){NC=0;NG=0;
+ KEYS.forEach((k,ki)=>{const J=HD[k],R=RAD[k],i0=NC,P=J.map((p,j)=>{const a=hover?j*0.014:0;
+   return[p[0]+a*Math.sin(tm*0.9+ki*1.7+j),p[1]+a*Math.cos(tm*0.7+ki+j),p[2]+a*2.2*Math.sin(tm*0.8+ki*1.3+j*0.6)]});
+  for(let j=0;j<3;j++)cap(P[j],P[j+1],R[j],R[j+1]);
+  if(k==='thb'){cap(P[1],v3.add(P[1],[0.02,0,0]),0.247,0.247);cap(P[2],v3.add(P[2],[0.02,0,0]),0.214,0.214)}
+  group(i0,P,R[0])});
+ const i0=NC;cap(HD.wrist,HD.arm,0.4,0.52);group(i0,[HD.wrist,HD.arm],0.52)}
+function grpEval(g,x,y,z,d){const o=g*6,i0=GR[o+4],i1=GR[o+5];
+ for(let i=i0;i<i1;i++){const c=i*9,px=x-CAP[c],py=y-CAP[c+1],pz=z-CAP[c+2];
+  let h=(px*CAP[c+3]+py*CAP[c+4]+pz*CAP[c+5])*CAP[c+8];h=h<0?0:h>1?1:h;
+  const rr=CAP[c+6]+(CAP[c+7]-CAP[c+6])*h,q=Math.sqrt((px-CAP[c+3]*h)**2+(py-CAP[c+4]*h)**2+(pz-CAP[c+5]*h)**2)-rr,m=Math.max(0.09-Math.abs(d-q),0)*11.11;
+  d=Math.min(d,q)-m*m*0.0225}
+ return d}
+function sdf(x,y,z){const px=x-PC[0],py=y-PC[1],pz=z-PC[2];
+ const qx=(px*PX[0]+py*PX[1]+pz*PX[2])*PIv[0],qy=(px*PY[0]+py*PY[1]+pz*PY[2])*PIv[1],qz=(px*PZ[0]+py*PZ[1]+pz*PZ[2])*PIv[2];
+ let d=(Math.sqrt(qx*qx+qy*qy+qz*qz)-1)*PM,bi=-1,bm=1e9;
+ for(let g=0;g<NG;g++){const o=g*6,dx=x-GR[o],dy=y-GR[o+1],dz=z-GR[o+2],bd=Math.sqrt(dx*dx+dy*dy+dz*dz)-GR[o+3];GB[g]=bd;if(bd<bm){bm=bd;bi=g}}
+ if(bi>=0)d=grpEval(bi,x,y,z,d);
+ for(let g=0;g<NG;g++){if(g!==bi&&GB[g]<d+0.12)d=grpEval(g,x,y,z,d)}
+ return d}
+const BX0=[-4.4,-3.0,-3.1],BX1=[1.9,1.7,2.5];
+function march(o,d){let t0=0,t1=1e9;
+ for(let i=0;i<3;i++){const iv=1/(d[i]||1e-9),a=(BX0[i]-o[i])*iv,b=(BX1[i]-o[i])*iv,lo=a<b?a:b,hi=a<b?b:a;if(lo>t0)t0=lo;if(hi<t1)t1=hi;if(t0>t1)return -1}
+ let t=t0;for(let i=0;i<56;i++){const dd=sdf(o[0]+d[0]*t,o[1]+d[1]*t,o[2]+d[2]*t);if(dd<0.007)return t;t+=dd*0.8+0.003;if(t>t1)return -1}return -1}
+
+let oL=0,oG=0,H=[0,0,0],bc=[0,0,0];
+function env(r){const y=r[1];
+ let e=0.1+0.35*y+1.0*Math.exp(-Math.pow((y-0.04)*8,2));
+ if(y>0.5&&Math.abs(r[0])<0.6&&Math.abs(r[2])<0.75&&Math.abs(r[0])>0.03&&Math.abs(r[2]-0.05)>0.04)e+=1.0;
+ if(Math.abs(r[0]-0.85)<0.1&&Math.abs(y)<0.65)e+=0.8;
+ if(Math.abs(r[0]+0.8)<0.06&&Math.abs(y-0.2)<0.5)e+=0.5;
+ e+=1.3*Math.pow(Math.max(0,r[0]*Lg[0]+y*Lg[1]+r[2]*Lg[2]),150);
+ if(y<0)e=Math.max(0.12,e)+0.4*Math.exp(-Math.pow((y+0.4)*4,2));return e}
+function handLum(o,d,t,glow){const px=o[0]+d[0]*t,py=o[1]+d[1]*t,pz=o[2]+d[2]*t,e=0.012;
+ const k0=sdf(px+e,py-e,pz-e),k1=sdf(px-e,py-e,pz+e),k2=sdf(px-e,py+e,pz-e),k3=sdf(px+e,py+e,pz+e);
+ let nx=k0-k1-k2+k3,ny=-k0-k1+k2+k3,nz=-k0+k1-k2+k3;const nl=Math.hypot(nx,ny,nz)||1;nx/=nl;ny/=nl;nz/=nl;
+ const dif=Math.max(0,nx*Lg[0]+ny*Lg[1]+nz*Lg[2]),rim=Math.pow(Math.max(0,1+nx*d[0]+ny*d[1]+nz*d[2]),2.2)*0.4;
+ const ao=Math.max(0.15,Math.min(1,sdf(px+nx*0.12,py+ny*0.12,pz+nz*0.12)/0.12));
+ let gl=0;if(glow){const gx=bc[0]-(px+H[0]),gy=bc[1]-(py+H[1]),gz=bc[2]-(pz+H[2]),gd=Math.hypot(gx,gy,gz);
+  gl=0.5*Math.max(0,(nx*gx+ny*gy+nz*gz)/gd)/(0.45+gd*gd)}
+ const hl=Math.max(0,-(nx*d[0]+ny*d[1]+nz*d[2]));const fill=Math.max(0,-0.6*ny+0.3*nx+0.3*nz)*0.32,nz2=(fr(Math.sin(px*91.3+py*47.7+pz*63.1)*4375.5)-0.5)*0.07;
+ return Math.pow(Math.max(0,Math.min(1,(0.17+0.3*hl+0.7*dif+rim*1.3+fill+nz2)*ao*1.1+gl)),1.25)*0.95}
+function relief(x,y,z){const den=1+Math.abs(z),px=x/den,py=(z>=0?y:-y)/den,rho=Math.hypot(px,py)+1e-6,ang=Math.atan2(py,px);let D=0;
+ const gv=(v,w)=>{v=Math.abs(v)/w;if(v<1)D=Math.max(D,1-v*v)};
+ if(rho>0.04)gv(fr((Math.log(rho)-B*ang)/TB+0.5)-0.5,0.06);
+ const hx=Math.max(Math.abs(px*0.866+py*0.5),Math.abs(py),Math.abs(px*0.866-py*0.5))/0.866;
+ gv(hx-0.5,0.04);gv(hx-0.26,0.03);gv(rho-0.84,0.035);gv(rho-0.12,0.025);gv(z,0.03);
+ const az=Math.abs(z);if(az<0.1&&az>0.05&&Math.sin(Math.atan2(y,x)*30)>0.5)D=Math.max(D,0.8);return D}
+function shade(c,R,p,d,spin){
+ const gx=(p[0]-c[0])/R,gy=(p[1]-c[1])/R,gz=(p[2]-c[2])/R,cs=Math.cos(spin),sn=Math.sin(spin),ct=0.825,st=0.565;
+ const mx=gx*cs-gz*sn,mz=gx*sn+gz*cs,my=gy*ct-mz*st,mq=gy*st+mz*ct,D0=relief(mx,my,mq);
+ let t1=[my*0.2-mq,mq*0.3-mx*0.2,mx-my*0.3];const l1=Math.hypot(...t1);t1=t1.map(v=>v/l1);
+ const t2=[my*t1[2]-mq*t1[1],mq*t1[0]-mx*t1[2],mx*t1[1]-my*t1[0]],ep=0.03;
+ const nv=t=>{const a=mx+ep*t[0],b=my+ep*t[1],cc=mq+ep*t[2],l=Math.hypot(a,b,cc);return relief(a/l,b/l,cc/l)};
+ const k=0.035/ep,g1=k*(nv(t1)-D0),g2=k*(nv(t2)-D0);let qx=mx+g1*t1[0]+g2*t2[0],qy=my+g1*t1[1]+g2*t2[1],qz=mq+g1*t1[2]+g2*t2[2];
+ const ql=Math.hypot(qx,qy,qz);qx/=ql;qy/=ql;qz/=ql;
+ const ny=qy*ct+qz*st,mz2=-qy*st+qz*ct,nx=qx*cs+mz2*sn,nz=-qx*sn+mz2*cs;
+ const dn=d[0]*nx+d[1]*ny+d[2]*nz,rr=[d[0]-2*dn*nx,d[1]-2*dn*ny,d[2]-2*dn*nz],fres=Math.pow(Math.max(0,1+dn),3);let e=env(rr);
+ const pl=[p[0]-H[0],p[1]-H[1],p[2]-H[2]],ht=march(pl,rr);
+ if(ht>0)e=e*0.3+0.15+0.85*handLum(pl,rr,ht,false);
+ const df=Math.max(0,nx*Lg[0]+ny*Lg[1]+nz*Lg[2]),hc=Math.sin(mx*3+1)*Math.sin(my*3.4)*Math.sin(mq*2.7+2)>0.22&&fr((mx+my)*11)<0.3?0.6:1;
+ const raw=hc*(0.03+0.8*e*(1+0.5*fres)+0.15*df+0.3*fres*e)*(1-0.55*D0);
+ oL=Math.pow(1-Math.exp(-1.7*raw),1.1);oG=D0>0.6?(D0-0.6)/0.4:0}
+const BY=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5],T=new Uint8Array(60000),I=new Uint8Array(60000),Cc=new Uint8Array(60000),LM=new Float32Array(60000),ZD=new Float32Array(60000);
+function frame(){
+ const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ const rot=v=>{const y=v[1]*cp+v[2]*sp,z=-v[1]*sp+v[2]*cp;return[v[0]*cy+z*sy,y,-v[0]*sy+z*cy]};
+ const TN=0.42*Math.max(1,0.95/(COLS*0.6/ROWS)),rv=rot([0,0,CD/zoom]),O=[TG[0]+rv[0],TG[1]+rv[1],TG[2]+rv[2]];
+ H=hover?[0.07*Math.sin(t*0.45),0.06*Math.sin(t*0.7),0.05*Math.sin(t*0.55)]:[0,0,0];
+ build(t);
+ bc=[BC0[0]+H[0],BC0[1]+H[1]+(hover?0.03*Math.sin(t*1.3):0),BC0[2]+H[2]];const bs=t*1.9*speed;
+ const Ol=[O[0]-H[0],O[1]-H[1],O[2]-H[2]],pal=TH[th].p,pulse=0.75+0.25*Math.sin(t*3);
+ const sph=(o,d)=>{const ox=o[0]-bc[0],oy=o[1]-bc[1],oz=o[2]-bc[2],b=ox*d[0]+oy*d[1]+oz*d[2],ds=b*b-(ox*ox+oy*oy+oz*oz-BR2);
+  if(ds<=0)return 1e9;const tt=-b-Math.sqrt(ds);return tt>0.01?tt:1e9};
+ for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+  const u=(c+0.5-COLS/2)*0.6/(ROWS/2),v=(ROWS/2-r-0.5)/(ROWS/2),k=r*COLS+c;
+  let d=rot([u*TN,v*TN,-1]);const dl=Math.hypot(d[0],d[1],d[2]);d=[d[0]/dl,d[1]/dl,d[2]/dl];
+  let ty=0,lum=0,zd=1e9;
+  const bt=sph(O,d);let ht=march(Ol,d);
+  if(ht>0){const fa=(Ol[0]+d[0]*ht-HD.wrist[0])*AD[0]+(Ol[1]+d[1]*ht-HD.wrist[1])*AD[1]+(Ol[2]+d[2]*ht-HD.wrist[2])*AD[2];
+   if(fa>0.5&&hash(c,r)>Math.max(0,1-(fa-0.5)/1.3))ht=-1}
+  if(ht>0&&ht<bt){ty=3;zd=ht;lum=handLum(Ol,d,ht,true)}
+  else if(bt<1e9){zd=bt;const p=[O[0]+d[0]*bt,O[1]+d[1]*bt,O[2]+d[2]*bt];shade(bc,BR,p,d,bs);
+   if(oG>0.3){ty=2;lum=Math.min(1,(0.55+0.4*oG*pulse)*(0.7+0.5*oL))}else{ty=1;lum=oL}}
+  else{const rho=Math.hypot(u,v)+1e-6,ang=Math.atan2(v,u),g=Math.abs(fr((Math.log(rho)-B*ang)/TB-t*0.03+0.5)-0.5);
+   ty=2;if(g<0.035)lum=0.1*Math.exp(-rho*0.9);
+   const ox=O[0]-bc[0],oy=O[1]-bc[1],oz=O[2]-bc[2],b=ox*d[0]+oy*d[1]+oz*d[2],cl=Math.sqrt(Math.max(0,ox*ox+oy*oy+oz*oz-b*b));
+   if(b<0)lum=Math.max(lum,0.22*Math.exp(-(cl-BR)*3));
+   const hs=hash(c,r);if(hs>0.993){lum=Math.max(lum,0.2+0.5*Math.abs(Math.sin(t*2+hs*400)));ty=1}}
+  if(ty===3||(ty===1&&zd<1e9))lum=Math.pow(lum,0.82);
+  T[k]=ty;LM[k]=lum;ZD[k]=zd}
+ /* depth-edge pass: wherever a nearer surface overlaps a farther one, the farther cell gets a dark halo.
+    This is what separates fingers from each other and from the ball, like the ink outlines in the manga. */
+ for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){const k=r*COLS+c,z=ZD[k];let lum=LM[k];
+  if(z<1e9){let near=0;
+   if(c>0&&ZD[k-1]<z-EDGE)near++;if(c<COLS-1&&ZD[k+1]<z-EDGE)near++;if(r>0&&ZD[k-COLS]<z-EDGE)near++;if(r<ROWS-1&&ZD[k+COLS]<z-EDGE)near++;
+   if(near)lum*=Math.max(0.12,1-0.42*near)}
+  lum=Math.max(0,Math.min(1,lum));I[k]=Math.round(lum*(NP-1));Cc[k]=lum<0.02?0:Math.max(1,Math.min(CH.length-1,Math.round(lum*(CH.length-1)+(BY[(r&3)*4+(c&3)]/16-0.5)*0.6)))}
+ const out=[],sp2=(key,run)=>'<span style="color:'+pal[Math.floor(key/NP)][key%NP]+'">'+run+'</span>';
+ for(let r=0;r<ROWS;r++){let cur=-2,run='';
+  for(let c=0;c<COLS;c++){const k=r*COLS+c,ch=CH[Cc[k]],key=Cc[k]===0?-1:(T[k]-1)*NP+I[k];
+   if(key!==cur){if(run)out.push(cur<0?run:sp2(cur,run));cur=key;run=ch}else run+=ch}
+  if(run)out.push(cur<0?run:sp2(cur,run));out.push('\n')}
+ el.innerHTML=out.join('')}
+let last=performance.now();
+function loop(n){const dt=Math.min(0.05,(n-last)/1000);last=n;if(!paused)t+=dt;
+ if(!drag){
+  if(Math.abs(vy)>0.0004||Math.abs(vp)>0.0004){yaw+=vy;pitch=Math.max(-1.5,Math.min(1.5,pitch+vp));vy*=0.93;vp*=0.93;ta=Math.asin(Math.max(-1,Math.min(1,(yaw-YC)/YA)))/WS}
+  else if(auto&&!paused){ta+=dt;yaw+=(YC+YA*Math.sin(ta*WS)-yaw)*Math.min(1,dt*4)}}
+ const a0=performance.now();frame();ema=ema*0.9+(performance.now()-a0)*0.1;
+ if(++fc%24===0){if(ema>48&&cells>4500){cells*=0.88;grid()}else if(ema<20&&cells<24000){cells*=1.08;grid()}}
+ requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+function down(x,y){drag=true;lx=x;ly=y;vy=vp=0}
+function move(x,y){if(!drag)return;const dx=x-lx,dy=y-ly;yaw+=dx*0.01;pitch=Math.max(-1.5,Math.min(1.5,pitch+dy*0.008));vy=dx*0.001;vp=dy*0.0008;lx=x;ly=y;ta=Math.asin(Math.max(-1,Math.min(1,(yaw-YC)/YA)))/WS}
+addEventListener('mousedown',e=>{if(e.target.tagName!=='BUTTON')down(e.clientX,e.clientY)});
+addEventListener('mousemove',e=>move(e.clientX,e.clientY));addEventListener('mouseup',()=>drag=false);
+const dist2=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+addEventListener('touchstart',e=>{if(e.target.tagName==='BUTTON')return;if(e.touches.length===1)down(e.touches[0].clientX,e.touches[0].clientY);else if(e.touches.length===2){drag=false;pd=dist2(e)}},{passive:true});
+addEventListener('touchmove',e=>{if(e.touches.length===1)move(e.touches[0].clientX,e.touches[0].clientY);else if(e.touches.length===2){const n=dist2(e);zoom=Math.max(0.5,Math.min(1.8,zoom*n/pd));pd=n}},{passive:true});
+addEventListener('touchend',()=>drag=false);
+addEventListener('wheel',e=>{zoom=Math.max(0.5,Math.min(1.8,zoom-e.deltaY*0.001))},{passive:true});
+let si=1;$('bS').onclick=()=>{si=(si+1)%3;speed=SP[si];$('bS').textContent='Rotation: x'+speed};
+$('bT').onclick=()=>{th=(th+1)%TH.length;$('bT').textContent=TH[th].n;document.documentElement.style.setProperty('--ac',TH[th].ac)};
+$('bH').onclick=()=>{hover=!hover;$('bH').textContent='Hover: '+(hover?'on':'off')};
+$('bP').onclick=()=>{paused=!paused;$('bP').textContent=paused?'Resume':'Pause'};
+$('bR').onclick=()=>{yaw=YC;pitch=0;zoom=1;vy=vp=0;ta=0};
+$('bA').onclick=()=>{auto=!auto;$('bA').textContent='Orbit: '+(auto?'on':'off')};
+$('bG').onclick=()=>{const g=el.classList.toggle('glow');$('bG').textContent='Glow: '+(g?'on':'off')};
+</script>
+</body>
+</html>
