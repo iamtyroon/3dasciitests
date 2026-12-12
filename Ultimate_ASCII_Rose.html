@@ -21,14 +21,14 @@ button:hover{background:var(--ac);color:#000}
 <body>
 <div id="rose" class="glow"></div>
 <div class="controls">
-<button id="bSpin">Pause spin</button><button id="bTheme">Theme: Crimson</button><button id="bGlow">Glow: on</button><button id="bReset">Reset view</button>
+<button id="bSpin">Pause spin</button><button id="bTheme">Theme: Crimson</button><button id="bGlow">Glow: on</button><button id="bReset">Reset view</button><button id="bDir">Spin: opens</button><button id="bBud">Back to bud</button>
 </div>
-<div class="hint">Drag to rotate · Scroll or pinch to zoom</div>
+<div class="hint" id="hint"></div>
 <script>
 // ---------- palettes ----------
 const hex2=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
 function ramp(stops,n){const s=stops.map(hex2),o=[];for(let i=0;i<n;i++){const t=i/(n-1)*(s.length-1),k=Math.min(s.length-2,Math.floor(t)),f=t-k;o.push('#'+[0,1,2].map(c=>Math.round(s[k][c]+(s[k+1][c]-s[k][c])*f).toString(16).padStart(2,'0')).join(''))}return o}
-const NP=36;
+const NP=40;
 const THEMES=[
 ['Crimson',['#12010a','#4a0516','#8f0a24','#d11a3a','#ff4a66','#ffb3c1','#fff0f3']],
 ['Blush',['#1a0612','#5c1238','#a8286a','#e0559a','#ff8fc2','#ffd0e6','#fff5fa']],
@@ -36,97 +36,148 @@ const THEMES=[
 ['Violet',['#080618','#251256','#4a24a0','#7a45d6','#a98aff','#d8c7ff','#f6f1ff']],
 ['Ice',['#0a0f18','#2a3a52','#6a82a6','#a9bfdc','#d8e6f7','#f2f8ff','#ffffff']]
 ].map(t=>({name:t[0],pal:ramp(t[1],NP),ac:t[1][4]}));
-const LEAF=ramp(['#020a05','#0b2a17','#14502a','#237a41','#3cae63','#7ee09b','#d4ffe2'],NP);
-const CH=' .,-:;~=+*xzXO#%@';
+const LEAF=ramp(['#04140a','#0f3d20','#1c7a3c','#34b560','#6fe58f','#b8ffcc','#f0fff4'],NP);
+// fine luminance ramp (no <, >, &, " so it is safe inside innerHTML)
+const CH=" .'`^,:;Il!i~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW8%B@$";
 
-// ---------- geometry (parametric surface meshes with true normals) ----------
-const G={x:[],y:[],z:[],nx:[],ny:[],nz:[],t:[],ao:[],tn:[]};
-function surf(nu,nv,fn,type){
-  const g=[];
-  for(let i=0;i<nu;i++){const r=[];for(let j=0;j<nv;j++)r.push(fn(i,j,i/(nu-1),j/(nv-1)));g.push(r)}
-  for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){
-    const a=g[Math.max(0,i-1)][j],b=g[Math.min(nu-1,i+1)][j],c=g[i][Math.max(0,j-1)],d=g[i][Math.min(nv-1,j+1)];
-    const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],w=[d[0]-c[0],d[1]-c[1],d[2]-c[2]];
-    let X=u[1]*w[2]-u[2]*w[1],Y=u[2]*w[0]-u[0]*w[2],Z=u[0]*w[1]-u[1]*w[0];
-    const l=Math.hypot(X,Y,Z);if(l<1e-9){X=0;Y=1;Z=0}else{X/=l;Y/=l;Z/=l}
-    const p=g[i][j];
-    G.x.push(p[0]);G.y.push(p[1]);G.z.push(p[2]);G.nx.push(X);G.ny.push(Y);G.nz.push(Z);G.t.push(type);G.ao.push(p[3]);G.tn.push(p[4])
-  }
-}
+// ---------- helpers ----------
+const TAU=Math.PI*2,clamp=(x,a=0,b=1)=>x<a?a:x>b?b:x,lerp=(a,b,t)=>a+(b-a)*t,smooth=x=>x*x*(3-2*x);
 const nrm=v=>{const l=Math.hypot(...v)||1;return v.map(a=>a/l)};
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 
-// Petals: golden-angle phyllotaxis, inner petals wrap a closed bud, outer ones open and curl back
-const N=46,GA=2.39996;
-for(let k=0;k<N;k++){
-  const f=k/(N-1),ff=Math.pow(f,1.1);
-  const a0=0.1+0.5*ff,b=-0.55+1.75*ff,c=0.6*f,L=0.5+0.62*Math.pow(f,0.8),r0=0.02+0.12*f,y0=-0.3*f*f;
-  const Ha=1.5-0.8*f,ak=k*GA,RT=[0],YT=[0],M=40;
-  let r=0,y=0;
-  for(let s=0;s<M;s++){const sv=(s+.5)/M,th=a0+b*sv+c*sv*sv*sv;r+=L*Math.sin(th)/M;y+=L*Math.cos(th)/M;RT.push(r);YT.push(y)}
-  const prof=sv=>{const q=Math.max(0,Math.min(1,sv))*M,i=Math.min(M-1,Math.floor(q)),t=q-i;return[RT[i]+(RT[i+1]-RT[i])*t,YT[i]+(YT[i+1]-YT[i])*t]};
-  surf(30,40,(i,j,u,v)=>{
-    const t=v*2-1,at=Math.abs(t),se=u*(1-0.3*Math.pow(at,2.2)),[pr,py]=prof(se);
-    const ha=Ha*Math.pow(Math.sin(Math.min(1,se*1.1+0.04)*1.5708),0.5),ph=ak+t*ha;
-    const R=Math.max(0.012,r0+pr)+0.16*Math.pow(at,3)*se*se*(0.4+f)+0.03*Math.sin(t*8+k*1.7)*se*se*f;
-    const Y=y0+py+0.05*Math.sin(t*6+k)*se*f;
-    const ao=(0.28+0.72*Math.pow(se,0.55))*(0.55+0.45*f)+0.25*Math.pow(at,5)*se+0.15*Math.pow(se,6);
-    return[R*Math.cos(ph),Y,R*Math.sin(ph),ao,Math.sin(k*12.9)*0.5]
-  },0);
+// ---------- geometry: parametric surface meshes with true normals ----------
+// surf writes a nu x nv mesh into buffer B at offset off (plain arrays or typed arrays) and returns the next offset.
+// fn(i,j,u,v,o) fills o=[x,y,z,ao,tone] (or returns such an array).
+function surf(B,off,nu,nv,fn,type){
+  const o=[0,0,0,0,0];
+  for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){
+    const r=fn(i,j,i/(nu-1),j/(nv-1),o)||o,n=off+i*nv+j;
+    B.x[n]=r[0];B.y[n]=r[1];B.z[n]=r[2];B.ao[n]=r[3];B.tn[n]=r[4];B.t[n]=type}
+  for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){
+    const a=off+Math.max(0,i-1)*nv+j,b=off+Math.min(nu-1,i+1)*nv+j,c=off+i*nv+Math.max(0,j-1),d=off+i*nv+Math.min(nv-1,j+1);
+    const ux=B.x[b]-B.x[a],uy=B.y[b]-B.y[a],uz=B.z[b]-B.z[a],wx=B.x[d]-B.x[c],wy=B.y[d]-B.y[c],wz=B.z[d]-B.z[c];
+    let X=uy*wz-uz*wy,Y=uz*wx-ux*wz,Z=ux*wy-uy*wx;
+    const l=Math.sqrt(X*X+Y*Y+Z*Z),n=off+i*nv+j;
+    if(l<1e-9){X=0;Y=1;Z=0}else{X/=l;Y/=l;Z/=l}
+    B.nx[n]=X;B.ny[n]=Y;B.nz[n]=Z}
+  return off+nu*nv;
 }
-// Sepals
-for(let s=0;s<5;s++){const a=s*Math.PI*2/5+0.3;
-  surf(18,10,(i,j,u,v)=>{const t=v*2-1,r=0.1+0.62*u,y=-0.22+0.25*Math.sin(u*2.4)-0.45*u*u,w=0.13*Math.sin(Math.PI*Math.pow(u,0.6))*(1-0.3*u),lat=t*w;
-    return[r*Math.cos(a)-lat*Math.sin(a),y+0.05*Math.abs(t)*w*8,r*Math.sin(a)+lat*Math.cos(a),0.45+0.55*u,Math.sin(s*5)*0.4]},1)}
-// Hip
-surf(10,24,(i,j,u,v)=>{const r=0.05+0.15*Math.sin(Math.PI*(0.3+0.7*u)),a=v*Math.PI*2;return[r*Math.cos(a),-0.25-0.4*u,r*Math.sin(a),0.5,0]},1);
-// Stem
+
+// ---------- static parts (built once): hip, stem, thorns, leaves ----------
+const S0={x:[],y:[],z:[],nx:[],ny:[],nz:[],t:[],ao:[],tn:[]};
+const ss=(nu,nv,fn,type)=>surf(S0,S0.x.length,nu,nv,fn,type);
+ss(14,32,(i,j,u,v)=>{const r=0.05+0.15*Math.sin(Math.PI*(0.3+0.7*u)),a=v*TAU;return[r*Math.cos(a),-0.25-0.4*u,r*Math.sin(a),0.5,0]},1);
 const stemPt=f=>[0.2*Math.sin(f*2.8),-0.65-1.6*f,0.1*(1-Math.cos(f*3))];
-surf(50,12,(i,j,u,v)=>{const p=stemPt(u),a=v*Math.PI*2,r=0.05-0.008*u;return[p[0]+r*Math.cos(a),p[1],p[2]+r*Math.sin(a),0.55+0.2*Math.sin(u*9),0]},1);
-// Thorns
+ss(110,18,(i,j,u,v)=>{const p=stemPt(u),a=v*TAU,r=0.065-0.012*u;return[p[0]+r*Math.cos(a),p[1],p[2]+r*Math.sin(a),(0.62+0.25*Math.sin(u*9)+0.2*Math.pow(Math.abs(Math.sin(u*55)),8))*(0.8+0.2*Math.cos(a*2)),0]},1);
 [[0.18,0.5],[0.4,3.7],[0.62,2.2]].forEach(([f,ph])=>{
   const B=stemPt(f),d=nrm([Math.cos(ph),-0.4,Math.sin(ph)]),p1=[-Math.sin(ph),0,Math.cos(ph)],p2=cross(d,p1);
-  surf(6,10,(i,j,u,v)=>{const a=v*Math.PI*2,q=0.035*(1-u),s=0.045;
-    return[B[0]+d[0]*(s+u*0.22)+(p1[0]*Math.cos(a)+p2[0]*Math.sin(a))*q,B[1]+d[1]*(s+u*0.22)+(p1[1]*Math.cos(a)+p2[1]*Math.sin(a))*q,B[2]+d[2]*(s+u*0.22)+(p1[2]*Math.cos(a)+p2[2]*Math.sin(a))*q,0.6,0.2]},1)});
-// Serrated leaflets and compound leaves
+  ss(10,14,(i,j,u,v)=>{const a=v*TAU,q=0.035*(1-u),s=0.045;
+    return[B[0]+d[0]*(s+u*0.22)+(p1[0]*Math.cos(a)+p2[0]*Math.sin(a))*q,B[1]+d[1]*(s+u*0.22)+(p1[1]*Math.cos(a)+p2[1]*Math.sin(a))*q,B[2]+d[2]*(s+u*0.22)+(p1[2]*Math.cos(a)+p2[2]*Math.sin(a))*q,0.95,0.2]},0)});
 function leaflet(O,F,len,W,droop){
   F=nrm(F);const S=nrm(cross(F,[0,1,0])),U=cross(S,F);
-  surf(24,14,(i,j,u,v)=>{const t=v*2-1,w=W*Math.sin(Math.PI*Math.pow(u,0.75))*(1+0.08*Math.sin(u*70)*Math.abs(t)),lift=0.45*Math.abs(t)*w,d=droop*u*u*len;
-    return[O[0]+F[0]*u*len+S[0]*t*w+U[0]*lift,O[1]+F[1]*u*len+S[1]*t*w+U[1]*lift-d,O[2]+F[2]*u*len+S[2]*t*w+U[2]*lift,0.5+0.5*(1-Math.abs(t)*0.35),Math.sin(i*0.7+j)*0.3]},1)}
+  ss(44,26,(i,j,u,v)=>{const t=v*2-1,w=W*Math.sin(Math.PI*Math.pow(u,0.75))*(1+0.16*Math.abs(Math.sin(u*46))*Math.abs(t)),lift=0.45*Math.abs(t)*w,d=droop*u*u*len;
+    // midrib + side veins catch light
+    const vein=0.82+0.18*Math.pow(Math.abs(Math.cos(t*3+u*0)),30)+0.1*Math.pow(Math.abs(Math.sin(u*24+Math.abs(t)*5)),12);
+    return[O[0]+F[0]*u*len+S[0]*t*w+U[0]*lift,O[1]+F[1]*u*len+S[1]*t*w+U[1]*lift-d,O[2]+F[2]*u*len+S[2]*t*w+U[2]*lift,(0.5+0.5*(1-Math.abs(t)*0.35))*vein*(Math.abs(t)>0.92?0.5:1),Math.sin(i*0.7+j)*0.3]},1)}
 function leaf(f,ph,sc){
   const B=stemPt(f),F0=nrm([Math.cos(ph),0.4,Math.sin(ph)]),at=(m)=>B.map((b,i)=>b+F0[i]*m);
   leaflet(B,F0,0.55*sc,0.018,0.1);
   leaflet(at(0.55*sc),F0,0.75*sc,0.26*sc,0.3);
   [-0.95,0.95].forEach(al=>{const c=Math.cos(al),s=Math.sin(al);
     leaflet(at(0.38*sc),[F0[0]*c-F0[2]*s,F0[1],F0[0]*s+F0[2]*c],0.55*sc,0.2*sc,0.25)})}
-leaf(0.28,0.4,1);leaf(0.62,3.6,0.9);leaf(0.85,5.4,0.65);
-const NPT=G.x.length;
-const PX=Float32Array.from(G.x),PY=Float32Array.from(G.y),PZ=Float32Array.from(G.z),NX=Float32Array.from(G.nx),NY=Float32Array.from(G.ny),NZ=Float32Array.from(G.nz),TY=Uint8Array.from(G.t),AO=Float32Array.from(G.ao),TN=Float32Array.from(G.tn);
+leaf(0.28,0.4,1.25);leaf(0.62,3.6,1.1);leaf(0.85,5.4,0.8);
+
+// ---------- dynamic parts (rebuilt as the flower blooms): petals + sepals ----------
+// Petal centre-line angle th(s)=a0+b*s+c*s^3 (0 = straight up). Bud: tips tuck back over the axis. Open: tips curl outward.
+const N=46,GA=2.39996,PU=40,PV=56,M=40,SEPN=5,SU=26,SV=14;
+const NDYN=N*PU*PV+SEPN*SU*SV,NTOT=NDYN+S0.x.length;
+const PX=new Float32Array(NTOT),PY=new Float32Array(NTOT),PZ=new Float32Array(NTOT),NX=new Float32Array(NTOT),NY=new Float32Array(NTOT),NZ=new Float32Array(NTOT),AO=new Float32Array(NTOT),TN=new Float32Array(NTOT),TY=new Uint8Array(NTOT);
+[[PX,'x'],[PY,'y'],[PZ,'z'],[NX,'nx'],[NY,'ny'],[NZ,'nz'],[AO,'ao'],[TN,'tn']].forEach(([a,k])=>a.set(S0[k],NDYN));
+TY.set(S0.t,NDYN);
+const B={x:PX,y:PY,z:PZ,nx:NX,ny:NY,nz:NZ,ao:AO,tn:TN,t:TY};
+const RT=new Float64Array(M+1),YT=new Float64Array(M+1);
+const PT=new Float64Array(PV),A22=new Float64Array(PV),A3=new Float64Array(PV),A5=new Float64Array(PV),SA=new Float64Array(PV),SB=new Float64Array(PV),VEIN=new Float64Array(PV);
+for(let j=0;j<PV;j++){const t=j/(PV-1)*2-1,at=Math.abs(t);PT[j]=t;A22[j]=Math.pow(at,2.2);A3[j]=at*at*at;A5[j]=Math.pow(at,5);
+  VEIN[j]=(0.93+0.07*Math.cos(t*34)*(0.6+0.4*Math.cos(t*9)))*(at>0.93?0.5:1)} // veins + dark petal edge
+// Exact geometry at one fixed openness fe (0 bud .. 1 open). Run once per keyframe; frames then blend between keyframes.
+function buildFlower(fe){
+  let off=0;
+  for(let k=0;k<N;k++){
+    const f=k/(N-1),ff=Math.pow(f,1.1),f8=Math.pow(f,0.8);
+    const e=fe;
+    const a0=lerp(0.15+0.45*ff,0.1+0.5*ff,e),b=lerp(-0.5-0.95*ff,-0.55+1.75*ff,e),c=0.6*f*e;
+    const L=lerp(0.55+0.6*f8,0.5+0.62*f8,e),r0=lerp(0.02+0.1*f,0.02+0.12*f,e),y0=lerp(-0.2*f*f,-0.3*f*f,e);
+    const Ha=lerp(1.7-0.6*f,1.5-0.8*f,e),cup=0.25+0.75*e,ak=k*GA,tone=Math.sin(k*12.9)*0.5,pv=0.8+0.4*((k*0.618)%1);
+    let r=0,y=0;RT[0]=0;YT[0]=0;
+    for(let s=0;s<M;s++){const sv=(s+.5)/M,th=a0+b*sv+c*sv*sv*sv;r+=L*Math.sin(th)/M;y+=L*Math.cos(th)/M;RT[s+1]=r;YT[s+1]=y}
+    for(let j=0;j<PV;j++){SA[j]=Math.sin(PT[j]*8+k*1.7);SB[j]=Math.sin(PT[j]*6+k)}
+    off=surf(B,off,PU,PV,(i,j,u,v,o)=>{
+      const se=u*(1-0.3*A22[j]),q=clamp(se)*M,ii=Math.min(M-1,q|0),tt=q-ii;
+      const pr=RT[ii]+(RT[ii+1]-RT[ii])*tt,py=YT[ii]+(YT[ii+1]-YT[ii])*tt;
+      const ph=ak+PT[j]*Ha*Math.sqrt(Math.sin(Math.min(1,se*1.1+0.04)*1.5708)),se2=se*se;
+      const R=Math.max(0.012,r0+pr)+0.16*A3[j]*se2*(0.4+f)*cup+0.03*SA[j]*se2*f;
+      o[0]=R*Math.cos(ph);o[1]=y0+py+0.05*SB[j]*se*f;o[2]=R*Math.sin(ph);
+      const tip=u>0.972?0.45:1+0.6*clamp((u-0.86)/0.1); // bright lip, dark outline: marks where each petal ends
+      o[3]=((0.1+0.9*Math.pow(se,0.7))*(0.5+0.5*f)+0.25*A5[j]*se+0.15*se2*se2*se2)*VEIN[j]*pv*tip;
+      o[4]=tone});
+  }
+  // sepals hug the bud, then peel back and down
+  const es=fe;
+  for(let s=0;s<SEPN;s++){const a=s*TAU/SEPN+0.3,ca=Math.cos(a),sa=Math.sin(a),tone=Math.sin(s*5)*0.4;
+    off=surf(B,off,SU,SV,(i,j,u,v,o)=>{
+      const t=v*2-1,w=0.13*Math.sin(Math.PI*Math.pow(u,0.6))*(1-0.3*u),lat=t*w;
+      const r=lerp(0.1+0.2*Math.sin(u*2.4)*(1-0.35*u),0.1+0.62*u,es);
+      const y=lerp(-0.22+1.0*u,-0.22+0.25*Math.sin(u*2.4)-0.45*u*u,es)+0.05*Math.abs(t)*w*8;
+      o[0]=r*ca-lat*sa;o[1]=y;o[2]=r*sa+lat*ca;o[3]=(0.45+0.55*u)*(0.9+0.1*Math.cos(t*20));o[4]=tone},1)}
+}
 
 // ---------- state ----------
-const el=document.getElementById('rose');
-let COLS=116,ROWS=58,zb,cb,chb;
-let yaw=0.4,pitch=0.5,zoom=1,spin=true,theme=0,vy=0,vp=0,drag=false,lx=0,ly=0,pd=0;
+const el=document.getElementById('rose'),hint=document.getElementById('hint');
+let COLS,ROWS,zb,cb,chb,q=1,slow=0,last=0; // q: grid quality, lowered automatically if frames run slow
+const DYAW=0.4,DPITCH=0.5,BLOOM_TURNS=1.5;   // full bloom after ~1.5 turns; turning the other way closes it again
+let yaw=DYAW,pitch=DPITCH,zoom=1,spin=true,dir=1,theme=0,vy=0,vp=0,drag=false,lx=0,ly=0,pd=0;
+let spun=0,pct=-1;                  // spun: total rotation so far (radians)
 function setGrid(){
-  COLS=innerWidth<600?84:116;ROWS=innerWidth<600?64:58;
-  const fs=Math.max(3,Math.min((innerWidth-20)/(COLS*0.6),(innerHeight-120)/ROWS));
+  COLS=Math.round((innerWidth<600?140:250)*q);ROWS=Math.round((innerWidth<600?120:124)*q);
+  const fs=Math.max(2,Math.min((innerWidth-20)/(COLS*0.6),(innerHeight-120)/ROWS));
   el.style.fontSize=fs+'px';
   zb=new Float32Array(COLS*ROWS);cb=new Int16Array(COLS*ROWS);chb=new Uint8Array(COLS*ROWS);
 }
 setGrid();addEventListener('resize',setGrid);
 const Lg=nrm([-0.35,0.6,0.75]),Hv=nrm([Lg[0],Lg[1],Lg[2]+1]);
 
+// keyframes: exact geometry at openness 0, .5, 1 (positions + normals of the dynamic range)
+const KEYS=[0,.5,1].map(fe=>{buildFlower(fe);return[PX,PY,PZ,NX,NY,NZ].map(a=>a.slice(0,NDYN))});
+// outer petals open first, the heart last; sepals peel back early
+const petalE=(k,bloom)=>smooth(clamp((bloom-(1-k/(N-1))*0.45)/0.55));
+const eLast=new Float32Array(N+1).fill(-1);
+function blend(a,n,e){
+  const lo=KEYS[e<.5?0:1],hi=KEYS[e<.5?1:2],t=e<.5?e*2:e*2-1;
+  for(let i=a,m=a+n;i<m;i++){
+    const x=lo[0][i],y=lo[1][i],z=lo[2][i];
+    PX[i]=x+(hi[0][i]-x)*t;PY[i]=y+(hi[1][i]-y)*t;PZ[i]=z+(hi[2][i]-z)*t;
+    const a0=lo[3][i],b0=lo[4][i],c0=lo[5][i],na=a0+(hi[3][i]-a0)*t,nb=b0+(hi[4][i]-b0)*t,nc=c0+(hi[5][i]-c0)*t,l=Math.sqrt(na*na+nb*nb+nc*nc)||1;
+    NX[i]=na/l;NY[i]=nb/l;NZ[i]=nc/l}
+}
+function applyBloom(bloom){
+  for(let k=0;k<N;k++){const e=petalE(k,bloom);if(Math.abs(e-eLast[k])>1e-4||e!==eLast[k]&&(e===0||e===1)){eLast[k]=e;blend(k*PU*PV,PU*PV,e)}}
+  const es=smooth(clamp(bloom*3));
+  if(Math.abs(es-eLast[N])>1e-4||es!==eLast[N]&&(es===0||es===1)){eLast[N]=es;blend(N*PU*PV,SEPN*SU*SV,es)}
+}
 function render(){
+  const bloom=smooth(clamp(spun/(TAU*BLOOM_TURNS)));
+  applyBloom(bloom);
+  const p=Math.round(bloom*100);if(p!==pct){pct=p;hint.textContent=(p>=100?'In full bloom':p<=0?'Closed bud':'Blooming')+' · '+p+'% · turn one way to open, the other to close'}
   zb.fill(-1e9);cb.fill(-1);
-  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
-  const S=ROWS/3.7*zoom,D=8,hx=COLS/2,hy=ROWS/2,pal=THEMES[theme].pal;
-  for(let i=0;i<NPT;i++){
-    const x=PX[i],y=PY[i]+0.75,z=PZ[i];
+  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),CL=CH.length-1;
+  const S=ROWS/3.5*zoom,D=8,hx=COLS/2,hy=ROWS/2,pal=THEMES[theme].pal;
+  for(let i=0;i<NTOT;i++){
+    const x=PX[i],y=PY[i]+0.55,z=PZ[i];
     const rx=x*cy+z*sy,rz=-x*sy+z*cy,ty=y*cp-rz*sp,tz=y*sp+rz*cp;
     const k=D/(D-tz),sx=Math.round(hx+rx*k*S*1.667),sY=Math.round(hy-ty*k*S);
     if(sx<0||sx>=COLS||sY<0||sY>=ROWS)continue;
     const idx=sY*COLS+sx;if(tz<=zb[idx])continue;
-    let a=NX[i],b=NY[i],c=NZ[i];
+    const a=NX[i],b=NY[i],c=NZ[i];
     const nx=a*cy+c*sy,nz0=-a*sy+c*cy,ny=b*cp-nz0*sp,nz=b*sp+nz0*cp;
     const sg=nz<0?-1:1,X=nx*sg,Y=ny*sg,Z=nz*sg;
     const leafy=TY[i]===1;
@@ -135,11 +186,11 @@ function render(){
     const sp2=Math.pow(Math.max(0,X*Hv[0]+Y*Hv[1]+Z*Hv[2]),leafy?28:14)*(leafy?0.6:0.3);
     const rim=Math.pow(1-Z,2)*0.3;
     let lum=(0.13+0.74*d+fill+sp2+rim*0.6)*AO[i];
-    lum*=0.82+0.18*Math.max(0,Math.min(1,(tz+2.2)/4.4));
-    lum=Math.pow(Math.max(0,Math.min(1,lum)),0.85);
+    lum*=0.82+0.18*clamp((tz+2.2)/4.4);
+    lum=leafy?Math.pow(clamp(lum*1.25),0.85):Math.pow(clamp(lum*0.92),1.0);
     zb[idx]=tz;
-    chb[idx]=Math.max(1,Math.round(lum*(CH.length-1)));
-    const ci=Math.max(0,Math.min(NP-1,Math.round((lum+TN[i]*0.07)*(NP-1))));
+    chb[idx]=Math.max(1,Math.round(lum*CL));
+    const ci=Math.max(0,Math.min(NP-1,Math.round((lum+TN[i]*0.16)*(NP-1))));
     cb[idx]=leafy?NP+ci:ci;
   }
   const out=[];
@@ -154,11 +205,15 @@ function render(){
     out.push('\n')}
   el.innerHTML=out.join('');
 }
-function frame(){
-  if(!drag){yaw+=vy;pitch=Math.max(-1.55,Math.min(1.55,pitch+vp));vy*=0.93;vp*=0.93;if(spin)yaw+=0.011}
+function frame(now){
+  const dt=now-last;last=now;
+  if(dt>0&&dt<500){slow=dt>34?slow+1:Math.max(0,slow-1);if(slow>45&&q>.55){q=Math.max(.55,q*.85);slow=0;setGrid()}}
+  const y0=yaw;
+  if(!drag){yaw+=vy;pitch=Math.max(-1.55,Math.min(1.55,pitch+vp));vy*=0.93;vp*=0.93;if(spin)yaw+=0.011*dir}
+  spun=clamp(spun+(yaw-y0),0,TAU*BLOOM_TURNS); // signed: one way opens, the other closes
   render();requestAnimationFrame(frame)
 }
-frame();
+requestAnimationFrame(frame);
 
 // ---------- input ----------
 function down(x,y){drag=true;lx=x;ly=y;vy=vp=0}
@@ -175,7 +230,9 @@ const $=id=>document.getElementById(id);
 $('bSpin').onclick=()=>{spin=!spin;$('bSpin').textContent=spin?'Pause spin':'Resume spin'};
 $('bGlow').onclick=()=>{const g=el.classList.toggle('glow');$('bGlow').textContent='Glow: '+(g?'on':'off')};
 $('bTheme').onclick=()=>{theme=(theme+1)%THEMES.length;const t=THEMES[theme];$('bTheme').textContent='Theme: '+t.name;document.documentElement.style.setProperty('--ac',t.ac)};
-$('bReset').onclick=()=>{yaw=0.4;pitch=0.5;zoom=1;vy=vp=0};
+$('bReset').onclick=()=>{yaw=DYAW;pitch=DPITCH;zoom=1;vy=vp=0};
+$('bDir').onclick=()=>{dir=-dir;$('bDir').textContent='Spin: '+(dir>0?'opens':'closes')};
+$('bBud').onclick=()=>{spun=0;$('bReset').onclick()};
 </script>
 </body>
 </html>
