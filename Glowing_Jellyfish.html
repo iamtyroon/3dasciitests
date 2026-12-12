@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Glowing ASCII Jellyfish</title>
+<style>
+:root{color-scheme:dark;--bg:#02080c;--ac:#7ee8ff;--fg:#d8faff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;background:var(--bg)}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--fg);font-family:'Courier New',ui-monospace,monospace;overflow:hidden;touch-action:none;background:radial-gradient(ellipse at 50% 38%,#062634 0%,var(--bg) 72%)}
+#jelly{white-space:pre;line-height:1;user-select:none;cursor:grab;font-weight:bold;transition:filter .3s}
+#jelly.glow{filter:drop-shadow(0 0 8px rgba(80,220,255,.35))}
+#jelly:active{cursor:grabbing}
+.controls{margin-top:10px;display:flex;flex-wrap:wrap;justify-content:center;gap:10px;padding:0 10px}
+button{padding:7px 14px;background:transparent;border:1px solid var(--ac);color:var(--ac);border-radius:4px;cursor:pointer;font:inherit;font-size:13px;transition:all .25s}
+button:hover{background:var(--ac);color:#000}
+.hint{margin-top:8px;font-size:12px;opacity:.6}
+</style>
+</head>
+<body>
+<div id="jelly" class="glow"></div>
+<div class="controls">
+<button id="bSpin">Pause spin</button><button id="bTheme">Theme: Moon</button><button id="bGlow">Glow: on</button><button id="bReset">Reset view</button>
+</div>
+<div class="hint">Drag to rotate · Scroll or pinch to zoom</div>
+<script>
+// ---------- palettes ----------
+const hex2=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+function ramp(stops,n){const s=stops.map(hex2),o=[];for(let i=0;i<n;i++){const t=i/(n-1)*(s.length-1),k=Math.min(s.length-2,Math.floor(t)),f=t-k;o.push('#'+[0,1,2].map(c=>Math.round(s[k][c]+(s[k+1][c]-s[k][c])*f).toString(16).padStart(2,'0')).join(''))}return o}
+const NP=28;
+// [name, bell ramp, tentacle ramp]
+const THEMES=[
+['Moon',['#02080f','#0a2a40','#146a8f','#2ab3d6','#7ee8ff','#d8faff','#ffffff'],['#0a0214','#3a0f5a','#7a2aa8','#c04cf0','#ff7ae8','#ffd0f6','#ffffff']],
+['Ember',['#120400','#4a1402','#9a3a08','#e87a14','#ffb347','#ffe0a8','#fffaf0'],['#10020a','#4a0a2a','#a01850','#e83a78','#ff8aa8','#ffd0dc','#ffffff']],
+['Toxic',['#010a04','#06301a','#0d6a38','#18b862','#5cf08c','#c6ffd6','#ffffff'],['#0a0a02','#3a3a05','#808010','#c8c81a','#f0f060','#fffbb0','#ffffff']],
+['Ghost',['#05060a','#222838','#566078','#98a4c0','#d0d8ee','#f0f4ff','#ffffff'],['#06080c','#28303c','#586878','#90a8c0','#c8dcee','#eef6ff','#ffffff']]
+].map(t=>({name:t[0],bell:ramp(t[1],NP),tent:ramp(t[2],NP),ac:t[1][4]}));
+const CH=' .,-:;~=+*xzXO#%@';
+const TAU=Math.PI*2;
+
+// ---------- geometry (rebuilt every frame: the animal pulses and trails) ----------
+const NU=70,NV=180,TH=1.5,NBELL=2*NU*NV;           // bell: outer + inner shell
+const NK=32,NS=170,NTENT=NK*NS;                   // thin tentacles
+const NA=4,NAU=110,NAV=12,NARM=NA*NAU*NAV;          // frilly oral arms
+const NSNOW=140;                                   // marine snow
+const NPT=NBELL+NTENT+NARM+NSNOW;
+const PX=new Float32Array(NPT),PY=new Float32Array(NPT),PZ=new Float32Array(NPT);
+const NX=new Float32Array(NPT),NY=new Float32Array(NPT),NZ=new Float32Array(NPT);
+const AO=new Float32Array(NPT),TN=new Float32Array(NPT),TY=new Uint8Array(NPT); // TY 0 bell,1 tentacle,2 arm,3 snow
+const BS=[],BC=[],PC=[],PS=[],RUF=[],RIB=[],LAP=[],RIP=[];
+for(let i=0;i<NU;i++){const th=TH*i/(NU-1);BS.push(Math.sin(th));BC.push(Math.cos(th));RIP.push(Math.sin(i/(NU-1)*70))}
+for(let j=0;j<NV;j++){const a=TAU*j/NV;PC.push(Math.cos(a));PS.push(Math.sin(a));RUF.push(Math.sin(a*12));LAP.push(Math.abs(Math.sin(a*14)));RIB.push(Math.pow(Math.max(0,Math.cos(a*24)),6))}
+const rnd=(s=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296})(7);
+const SNOW=Array.from({length:NSNOW},()=>[(rnd()-.5)*5,rnd()*4,(rnd()-.5)*5,.04+rnd()*.08]);
+let cc=0; // current contraction 0..1, used by the shader
+function build(t){
+  const p=t*2.4,c=cc=Math.pow(.5+.5*Math.sin(p),1.6),R=1.25*(1-.2*c),H=.62*(1+.35*c),bob=.14*Math.sin(p-.7);
+  let n=0;
+  for(let sh=0;sh<2;sh++){
+    const k=sh?.93:1,dy=sh?-.05:0;
+    for(let i=0;i<NU;i++){
+      const u=i/(NU-1),st=BS[i],ct=BC[i],fl=Math.pow(u,8);
+      for(let j=0;j<NV;j++){
+        const r=(R*st+.12*fl*R+.03*fl*RUF[j])*k;
+        PX[n]=r*PC[j];PZ[n]=r*PS[j];PY[n]=(H*ct+.02*fl*RUF[j]-.08*fl*LAP[j])*k+dy+bob;
+        const a=st*PC[j]/R,b=ct/H,d=st*PS[j]/R,l=Math.hypot(a,b,d)||1;
+        NX[n]=a/l;NY[n]=b/l;NZ[n]=d/l;
+        AO[n]=(.85+.5*RIB[j])*(.94+.06*RIP[i])*(sh?.8:1);TN[n]=u;TY[n]=0;n++;
+      }
+    }
+  }
+  const rimR=R*.98+.09,ry=H*Math.cos(TH)+bob+.03;
+  for(let k=0;k<NK;k++){
+    const ph=TAU*k/NK+.15,cp=Math.cos(ph),sp=Math.sin(ph),L=1.5+.7*((k*.618)%1);
+    for(let m=0;m<NS;m++){
+      const s=m/(NS-1),rad=rimR*(1+.1*s),wv=s*7-t*2.6+k*1.9;
+      PX[n]=rad*cp+.24*s*Math.sin(wv);
+      PZ[n]=rad*sp+.24*s*Math.cos(wv*.8+k);
+      PY[n]=ry-L*s-.1*c*s-.05*s*Math.sin(p-s*3);
+      AO[n]=1;TN[n]=s;TY[n]=1;NX[n]=k;NY[n]=0;NZ[n]=1;n++; // NX = tentacle id (light-packet phase)
+    }
+  }
+  for(let a=0;a<NA;a++){
+    const an=a*Math.PI/2+.4,ca=Math.cos(an),sa=Math.sin(an),top=H*.35+bob;
+    for(let i=0;i<NAU;i++){
+      const s=i/(NAU-1),rad=.16+.3*s,w=.13*(1-.3*s),
+        sx=.12*s*Math.sin(s*5-t*2.2+a),sz=.12*s*Math.cos(s*4.4-t*2+a*2),
+        rf=.5+.5*Math.sin(s*38+a);
+      for(let j=0;j<NAV;j++){
+        const q=j/(NAV-1)*2-1,lat=q*w,ru=.05*Math.sin(s*38+q*2.5+a)*Math.abs(q);
+        PX[n]=(rad+ru)*ca-lat*sa+sx;PZ[n]=(rad+ru)*sa+lat*ca+sz;PY[n]=top-1.25*s;
+        NX[n]=ca;NY[n]=0;NZ[n]=sa;AO[n]=.55+.45*rf;TN[n]=s;TY[n]=2;n++;
+      }
+    }
+  }
+  for(let i=0;i<NSNOW;i++){const q=SNOW[i];
+    PX[n]=q[0];PZ[n]=q[2];PY[n]=((q[1]+t*q[3])%4)-2.7;NX[n]=NY[n]=0;NZ[n]=1;AO[n]=1;TN[n]=0;TY[n]=3;n++}
+}
+
+// ---------- state ----------
+const el=document.getElementById('jelly');
+let COLS,ROWS,zb,cb,chb,q=1,slow=0,last=0; // q: grid quality, lowered automatically if frames run slow
+const DYAW=0.4,DPITCH=-0.1;
+let yaw=DYAW,pitch=DPITCH,zoom=1,spin=true,theme=0,vy=0,vp=0,drag=false,lx=0,ly=0,pd=0;
+function setGrid(){
+  COLS=Math.round((innerWidth<600?150:240)*q);ROWS=Math.round((innerWidth<600?110:120)*q);
+  const fs=Math.max(2,Math.min((innerWidth-20)/(COLS*0.6),(innerHeight-120)/ROWS));
+  el.style.fontSize=fs+'px';
+  zb=new Float32Array(COLS*ROWS);cb=new Int16Array(COLS*ROWS);chb=new Uint8Array(COLS*ROWS);
+}
+setGrid();addEventListener('resize',setGrid);
+const nrm=v=>{const l=Math.hypot(...v)||1;return v.map(a=>a/l)};
+const Lg=nrm([-0.4,0.7,0.6]),Hv=nrm([Lg[0],Lg[1],Lg[2]+1]);
+
+function render(t){
+  build(t);
+  zb.fill(-1e9);cb.fill(-1);
+  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const S=ROWS/3.6*zoom,D=8,hx=COLS/2,hy=ROWS/2,th=THEMES[theme],pulse=.85+.3*cc;
+  for(let i=0;i<NPT;i++){
+    const x=PX[i],y=PY[i]+.65,z=PZ[i];
+    const rx=x*cy+z*sy,rz=-x*sy+z*cy,ty=y*cp-rz*sp,tz=y*sp+rz*cp;
+    const k=D/(D-tz),sx=Math.round(hx+rx*k*S*1.667),sY=Math.round(hy-ty*k*S);
+    if(sx<0||sx>=COLS||sY<0||sY>=ROWS)continue;
+    const idx=sY*COLS+sx;if(tz<=zb[idx])continue;
+    const type=TY[i];let lum,off=0;
+    if(type===1){ // tentacle: light packets running down a dim strand
+      const s=TN[i],g=.5+.5*Math.sin(s*18-t*4+NX[i]*2.3);
+      lum=(.3+.6*g*g)*(1-.3*s)*(.85+.15*Math.sin(s*160+NX[i]));off=NP;
+    }else if(type===3){lum=.2;}
+    else{
+      const a=NX[i],b=NY[i],c=NZ[i];
+      const nx=a*cy+c*sy,nz0=-a*sy+c*cy,ny=b*cp-nz0*sp,nz=b*sp+nz0*cp;
+      const sg=nz<0?-1:1,X=nx*sg,Y=ny*sg,Z=nz*sg;
+      const d=Math.max(0,X*Lg[0]+Y*Lg[1]+Z*Lg[2]);
+      const fres=Math.pow(1-Z,2.2);
+      const spc=Math.pow(Math.max(0,X*Hv[0]+Y*Hv[1]+Z*Hv[2]),20)*.35;
+      if(type===0){lum=(.1+.42*d+.7*fres+spc+Math.max(0,TN[i]-.9)*2.5)*AO[i]*pulse}
+      else{lum=(.15+.45*d+.35*fres)*AO[i]*pulse;off=NP}
+    }
+    lum=Math.pow(Math.max(0,Math.min(1,lum)),.75);
+    zb[idx]=tz;
+    chb[idx]=type===3?2:Math.max(1,Math.round(lum*(CH.length-1)));
+    cb[idx]=off+Math.max(0,Math.min(NP-1,Math.round(lum*(NP-1))));
+  }
+  const out=[],bell=th.bell,tent=th.tent,col=c=>c>=NP?tent[c-NP]:bell[c];
+  for(let r=0;r<ROWS;r++){
+    let cur=-2,run='';
+    for(let c=0;c<COLS;c++){
+      const idx=r*COLS+c,cl=cb[idx],ch=cl<0?' ':CH[chb[idx]];
+      if(cl!==cur){
+        if(run)out.push(cur<0?run:'<span style="color:'+col(cur)+'">'+run+'</span>');
+        cur=cl;run=ch}else run+=ch}
+    if(run)out.push(cur<0?run:'<span style="color:'+col(cur)+'">'+run+'</span>');
+    out.push('\n')}
+  el.innerHTML=out.join('');
+}
+function frame(now){
+  const dt=now-last;last=now;
+  if(dt>0&&dt<500){slow=dt>34?slow+1:Math.max(0,slow-1);if(slow>45&&q>.55){q=Math.max(.55,q*.85);slow=0;setGrid()}}
+  if(!drag){yaw+=vy;pitch=Math.max(-1.55,Math.min(1.55,pitch+vp));vy*=0.93;vp*=0.93;if(spin)yaw+=0.008}
+  render(now/1000);requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame);
+
+// ---------- input ----------
+function down(x,y){drag=true;lx=x;ly=y;vy=vp=0}
+function move(x,y){if(!drag)return;const dx=x-lx,dy=y-ly;yaw+=dx*0.011;pitch=Math.max(-1.55,Math.min(1.55,pitch+dy*0.011));vy=dx*0.0011;vp=dy*0.0011;lx=x;ly=y}
+const up=()=>{drag=false};
+addEventListener('mousedown',e=>{if(e.target.tagName!=='BUTTON')down(e.clientX,e.clientY)});
+addEventListener('mousemove',e=>move(e.clientX,e.clientY));
+addEventListener('mouseup',up);
+addEventListener('touchstart',e=>{if(e.target.tagName==='BUTTON')return;if(e.touches.length===1)down(e.touches[0].clientX,e.touches[0].clientY);else if(e.touches.length===2){drag=false;pd=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY)}},{passive:true});
+addEventListener('touchmove',e=>{if(e.touches.length===1)move(e.touches[0].clientX,e.touches[0].clientY);else if(e.touches.length===2){const n=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);zoom=Math.max(0.6,Math.min(2,zoom*n/pd));pd=n}},{passive:true});
+addEventListener('touchend',up);
+addEventListener('wheel',e=>{zoom=Math.max(0.6,Math.min(2,zoom-e.deltaY*0.001))},{passive:true});
+const $=id=>document.getElementById(id);
+$('bSpin').onclick=()=>{spin=!spin;$('bSpin').textContent=spin?'Pause spin':'Resume spin'};
+$('bGlow').onclick=()=>{const g=el.classList.toggle('glow');$('bGlow').textContent='Glow: '+(g?'on':'off')};
+$('bTheme').onclick=()=>{theme=(theme+1)%THEMES.length;const t=THEMES[theme];$('bTheme').textContent='Theme: '+t.name;document.documentElement.style.setProperty('--ac',t.ac)};
+$('bReset').onclick=()=>{yaw=DYAW;pitch=DPITCH;zoom=1;vy=vp=0};
+</script>
+</body>
+</html>
